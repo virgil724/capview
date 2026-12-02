@@ -94,8 +94,8 @@ func (h *linuxHost) Audio() render.AudioControl {
 	}
 	return h.audio
 }
-func (h *linuxHost) BuildMenu(bool, bool) []render.MenuItem { return nil }
-func (h *linuxHost) HandleMenu(uint32) (bool, bool, bool)   { return false, false, false }
+func (h *linuxHost) BuildMenu(render.WindowMode, bool) []render.MenuItem { return nil }
+func (h *linuxHost) HandleMenu(uint32) render.MenuAction                { return render.MenuAction{} }
 
 func run(o options) error {
 	w, h, err := parseSize(o.size)

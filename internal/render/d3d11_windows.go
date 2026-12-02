@@ -84,18 +84,21 @@ func Run(cfg Config, mailbox *capture.Mailbox) (FinalState, error) {
 	}
 
 	var (
-		quit           bool
-		needResize     bool
-		toggleFS       bool
-		toggleVSync    bool
-		openMenu       bool
-		borderless     = cfg.Fullscreen
-		savedWinRect   = defaultWindowRect(targetRect)
-		useVSync       = cfg.VSync
-		supportsTear   = fac.SupportsTearing()
-		swapChainFlags uint32
-		cursorVisible  = true
-		lastMouseMove  = time.Now()
+		quit               bool
+		needResize         bool
+		toggleFS           bool
+		toggleBorderlessFS bool
+		toggleBorderless   bool
+		toggleVSync        bool
+		openMenu           bool
+		modeState          = newWindowModeState(cfg.initialWindowMode())
+		drag               = win.NewBorderlessDrag(win.DefaultMinWindowW, win.DefaultMinWindowH)
+		savedWinRect       = defaultWindowRect(targetRect)
+		useVSync           = cfg.VSync
+		supportsTear       = fac.SupportsTearing()
+		swapChainFlags     uint32
+		cursorVisible      = true
+		lastMouseMove      = time.Now()
 	)
 	if cfg.SavedRect != nil && cfg.SavedRect.Right-cfg.SavedRect.Left >= 320 && cfg.SavedRect.Bottom-cfg.SavedRect.Top >= 180 {
 		savedWinRect = win.RECT(*cfg.SavedRect)
@@ -113,7 +116,7 @@ func Run(cfg Config, mailbox *capture.Mailbox) (FinalState, error) {
 	}
 
 	initRect := savedWinRect
-	if borderless {
+	if modeState.IsFullscreen() {
 		initRect = targetRect
 	}
 
@@ -131,8 +134,12 @@ func Run(cfg Config, mailbox *capture.Mailbox) (FinalState, error) {
 	}
 
 	wndProc := win.NewWndProc(func(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
+		if handled, ret := drag.HandleMessage(hwnd, modeState.IsBorderlessWindow(), msg, wp, lp); handled {
+			return ret
+		}
 		switch msg {
 		case win.WM_CLOSE, win.WM_DESTROY:
+			drag.Cancel()
 			quit = true
 			return 0
 		case win.WM_SIZE:
@@ -143,6 +150,7 @@ func Run(cfg Config, mailbox *capture.Mailbox) (FinalState, error) {
 			setCursor(true)
 			return 0
 		case win.WM_RBUTTONUP:
+			drag.Cancel()
 			lastMouseMove = time.Now()
 			setCursor(true)
 			openMenu = true
@@ -162,8 +170,18 @@ func Run(cfg Config, mailbox *capture.Mailbox) (FinalState, error) {
 			case win.VK_ESCAPE, win.VK_Q:
 				quit = true
 				return 0
-			case win.VK_F11, win.VK_F:
+			case win.VK_F11:
+				if win.IsShiftDown() {
+					toggleBorderlessFS = true
+				} else {
+					toggleFS = true
+				}
+				return 0
+			case win.VK_F:
 				toggleFS = true
+				return 0
+			case win.VK_B:
+				toggleBorderless = true
 				return 0
 			case win.VK_V:
 				toggleVSync = true
@@ -194,7 +212,7 @@ func Run(cfg Config, mailbox *capture.Mailbox) (FinalState, error) {
 		return win.DefWindowProc(hwnd, msg, wp, lp)
 	})
 
-	hwnd, err := win.CreateViewerWindow("capview_wnd", "capview - "+getModeLabel(), initRect, borderless, wndProc)
+	hwnd, err := win.CreateViewerWindow("capview_wnd", "capview - "+getModeLabel(), initRect, toWinWindowMode(modeState.Mode()), wndProc)
 	if err != nil {
 		return FinalState{}, fmt.Errorf("create window: %w", err)
 	}
@@ -341,6 +359,23 @@ func Run(cfg Config, mailbox *capture.Mailbox) (FinalState, error) {
 		stopCh = t.C
 	}
 
+	applyWindowMode := func(prev, next WindowMode) {
+		if prev == next {
+			return
+		}
+		drag.Cancel()
+		if !prev.IsFullscreen() {
+			if cw, ch := win.GetClientSize(hwnd); cw > 0 && ch > 0 {
+				savedWinRect = win.GetWindowRect(hwnd)
+			}
+		}
+		win.SetWindowMode(hwnd, toWinWindowMode(next), savedWinRect)
+		if !next.IsFullscreen() {
+			setCursor(true)
+		}
+		needResize = true
+	}
+
 	for !quit {
 		win.PumpMessages()
 		if quit {
@@ -350,16 +385,22 @@ func Run(cfg Config, mailbox *capture.Mailbox) (FinalState, error) {
 		if openMenu {
 			openMenu = false
 			if cfg.Host != nil {
-				items := cfg.Host.BuildMenu(borderless, useVSync)
+				items := cfg.Host.BuildMenu(modeState.Mode(), useVSync)
 				if id := win.ShowContextMenu(hwnd, toWinMenu(items)); id != 0 {
-					tFS, tVS, q := cfg.Host.HandleMenu(id)
-					if tFS {
+					act := cfg.Host.HandleMenu(id)
+					if act.ToggleFullscreen {
 						toggleFS = true
 					}
-					if tVS {
+					if act.ToggleBorderlessFullscreen {
+						toggleBorderlessFS = true
+					}
+					if act.ToggleBorderlessWindow {
+						toggleBorderless = true
+					}
+					if act.ToggleVSync {
 						toggleVSync = true
 					}
-					if q {
+					if act.Quit {
 						quit = true
 						break
 					}
@@ -369,12 +410,18 @@ func Run(cfg Config, mailbox *capture.Mailbox) (FinalState, error) {
 		}
 		if toggleFS {
 			toggleFS = false
-			if !borderless {
-				savedWinRect = win.GetWindowRect(hwnd)
-			}
-			borderless = !borderless
-			win.SetBorderless(hwnd, borderless, savedWinRect)
-			needResize = true
+			prev := modeState.Mode()
+			applyWindowMode(prev, modeState.ToggleFullscreen())
+		}
+		if toggleBorderlessFS {
+			toggleBorderlessFS = false
+			prev := modeState.Mode()
+			applyWindowMode(prev, modeState.ToggleBorderlessFullscreen())
+		}
+		if toggleBorderless {
+			toggleBorderless = false
+			prev := modeState.Mode()
+			applyWindowMode(prev, modeState.ToggleBorderlessWindow())
 		}
 		if toggleVSync {
 			toggleVSync = false
@@ -402,9 +449,9 @@ func Run(cfg Config, mailbox *capture.Mailbox) (FinalState, error) {
 
 		select {
 		case <-statsTicker.C:
-			if borderless && time.Since(lastMouseMove) > 2*time.Second {
+			if modeState.IsFullscreen() && time.Since(lastMouseMove) > 2*time.Second {
 				setCursor(false)
-			} else if !borderless {
+			} else if !modeState.IsFullscreen() {
 				setCursor(true)
 			}
 			tearingActive := !useVSync && supportsTear
@@ -551,11 +598,16 @@ func Run(cfg Config, mailbox *capture.Mailbox) (FinalState, error) {
 		}
 	}
 
-	if !borderless {
-		savedWinRect = win.GetWindowRect(hwnd)
+	drag.Cancel()
+	if !modeState.IsFullscreen() {
+		if cw, ch := win.GetClientSize(hwnd); cw > 0 && ch > 0 {
+			savedWinRect = win.GetWindowRect(hwnd)
+		}
 	}
+	finalMode := modeState.Mode()
 	return FinalState{
-		Fullscreen: borderless,
+		WindowMode: finalMode,
+		Fullscreen: finalMode == WindowModeFullscreen,
 		VSync:      useVSync,
 		WindowRect: Rect(savedWinRect),
 	}, nil

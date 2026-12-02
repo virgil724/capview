@@ -13,6 +13,8 @@ const (
 	actMouseMove
 	actMenu
 	actToggleFS
+	actToggleBorderlessFS
+	actToggleBorderless
 	actToggleVSync
 	actMute
 	actVolUp
@@ -30,8 +32,8 @@ type viewerWindow interface {
 	// returns the actions they triggered, in order.
 	Pump() []winAction
 	ClientSize() (w, h int)
-	Fullscreen() bool
-	SetFullscreen(on bool)
+	WindowMode() WindowMode
+	SetWindowMode(mode WindowMode)
 	SetTitle(title string)
 	SetCursorVisible(show bool)
 	// ShowMenu shows the context menu and returns the chosen item ID (0 if

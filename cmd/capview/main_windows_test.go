@@ -82,7 +82,7 @@ func TestAudienceAVSyncMenu(t *testing.T) {
 		return nil
 	}
 
-	items := h.BuildMenu(false, false)
+	items := h.BuildMenu(render.WindowModeWindowed, false)
 	sub := findSub(items, "Audience A/V Sync")
 	if sub == nil {
 		t.Fatal("missing Audience A/V Sync submenu")
@@ -110,7 +110,7 @@ func TestAudienceAVSyncMenu(t *testing.T) {
 	}
 
 	// Rebuild menu -> Current Offset: +10 ms, Reset enabled.
-	items = h.BuildMenu(false, false)
+	items = h.BuildMenu(render.WindowModeWindowed, false)
 	sub = findSub(items, "Audience A/V Sync")
 	if cur := findItem(sub.Submenu, "Current Offset: +10 ms"); cur == nil || !cur.Disabled {
 		t.Fatalf("expected Current Offset: +10 ms, got %+v", cur)
@@ -123,7 +123,7 @@ func TestAudienceAVSyncMenu(t *testing.T) {
 	}
 
 	// Reset Offset (0 ms)
-	items = h.BuildMenu(false, false)
+	items = h.BuildMenu(render.WindowModeWindowed, false)
 	sub = findSub(items, "Audience A/V Sync")
 	resetItem = findItem(sub.Submenu, "Reset Offset (0 ms)")
 	if resetItem == nil || resetItem.Disabled {
@@ -135,7 +135,7 @@ func TestAudienceAVSyncMenu(t *testing.T) {
 	}
 
 	// Toggle Auto Sync off -> saved to config.json.
-	items = h.BuildMenu(false, false)
+	items = h.BuildMenu(render.WindowModeWindowed, false)
 	sub = findSub(items, "Audience A/V Sync")
 	h.HandleMenu(findItem(sub.Submenu, "Auto Sync").ID)
 	if h.cfg.AVSyncEnabled || ctrl.AutoEnabled() {
@@ -178,14 +178,14 @@ func TestAudienceAVSyncCalibrateMenuAutoPairAndFallback(t *testing.T) {
 	// 1. No mirror configured -> Calibrate disabled.
 	cfg := config.Default()
 	h := &appHost{cfg: cfg, listEndpointsFn: fakeEps}
-	sub := findSub(h.BuildMenu(false, false), "Audience A/V Sync")
+	sub := findSub(h.BuildMenu(render.WindowModeWindowed, false), "Audience A/V Sync")
 	if cal := findItem(sub.Submenu, "Calibrate"); cal == nil || !cal.Disabled {
 		t.Fatalf("expected disabled Calibrate with no mirror, got %+v", cal)
 	}
 
 	// 2. VB-Cable mirror configured -> auto-paired Calibrate enabled + default 35.0 ms display.
 	h.cfg.AudioMirrorID = "{out-cable}"
-	sub = findSub(h.BuildMenu(false, false), "Audience A/V Sync")
+	sub = findSub(h.BuildMenu(render.WindowModeWindowed, false), "Audience A/V Sync")
 	if cal := findItem(sub.Submenu, "Calibrate"); cal == nil || cal.Disabled || cal.ID == 0 {
 		t.Fatalf("expected enabled auto-paired Calibrate for VB-Cable, got %+v", cal)
 	}
@@ -195,14 +195,14 @@ func TestAudienceAVSyncCalibrateMenuAutoPairAndFallback(t *testing.T) {
 
 	// 3. Saved calibrated value overrides default display.
 	h.cfg.AudioMirrorDownstreamMS = map[string]float64{"{out-cable}": 61.5}
-	sub = findSub(h.BuildMenu(false, false), "Audience A/V Sync")
+	sub = findSub(h.BuildMenu(render.WindowModeWindowed, false), "Audience A/V Sync")
 	if ds := findItem(sub.Submenu, "Downstream: 61.5 ms (calibrated)"); ds == nil || !ds.Disabled {
 		t.Fatalf("expected calibrated downstream label, got %+v", ds)
 	}
 
 	// 4. Unpaired mirror (physical DAC) -> fallback "Calibrate With" submenu listing capture endpoints.
 	h.cfg.AudioMirrorID = "{out-dac}"
-	sub = findSub(h.BuildMenu(false, false), "Audience A/V Sync")
+	sub = findSub(h.BuildMenu(render.WindowModeWindowed, false), "Audience A/V Sync")
 	calWith := findItem(sub.Submenu, "Calibrate With")
 	if calWith == nil || len(calWith.Submenu) != 2 {
 		t.Fatalf("expected Calibrate With fallback submenu with 2 capture endpoints, got %+v", calWith)
@@ -213,7 +213,7 @@ func TestAudienceAVSyncCalibrateMenuAutoPairAndFallback(t *testing.T) {
 
 	// 5. While calibrating -> disabled "Calibrate (Running...)".
 	h.calibrating.Store(true)
-	sub = findSub(h.BuildMenu(false, false), "Audience A/V Sync")
+	sub = findSub(h.BuildMenu(render.WindowModeWindowed, false), "Audience A/V Sync")
 	if running := findItem(sub.Submenu, "Calibrate (Running...)"); running == nil || !running.Disabled {
 		t.Fatalf("expected disabled Calibrate (Running...), got %+v", running)
 	}
@@ -631,7 +631,7 @@ func TestSetupCheckMenuYesCopiesClipboardAndNoSkips(t *testing.T) {
 		},
 	}
 
-	items := h.BuildMenu(false, false)
+	items := h.BuildMenu(render.WindowModeWindowed, false)
 	it := findItem(items, "Setup Check...")
 	if it == nil || it.Disabled || it.ID == 0 {
 		t.Fatalf("expected enabled Setup Check... menu item, got %+v", it)
@@ -652,7 +652,7 @@ func TestSetupCheckMenuYesCopiesClipboardAndNoSkips(t *testing.T) {
 
 	// Clicking No must NOT copy to clipboard.
 	h.showYesNoInfoBoxFn = func(title, msg string) bool { return false }
-	items = h.BuildMenu(false, false)
+	items = h.BuildMenu(render.WindowModeWindowed, false)
 	it = findItem(items, "Setup Check...")
 	h.HandleMenu(it.ID)
 	h.setupCheckWG.Wait()
@@ -662,10 +662,85 @@ func TestSetupCheckMenuYesCopiesClipboardAndNoSkips(t *testing.T) {
 
 	// While dialog is open, Setup Check... menu item is disabled and duplicate triggers are ignored.
 	h.setupChecking.Store(true)
-	items = h.BuildMenu(false, false)
+	items = h.BuildMenu(render.WindowModeWindowed, false)
 	it = findItem(items, "Setup Check...")
 	if it == nil || !it.Disabled {
 		t.Fatalf("expected Setup Check... disabled while open, got %+v", it)
 	}
 	h.setupChecking.Store(false)
+}
+
+func TestWindowModeMenu(t *testing.T) {
+	findItem := func(items []render.MenuItem, label string) *render.MenuItem {
+		for i := range items {
+			if items[i].Label == label {
+				return &items[i]
+			}
+		}
+		return nil
+	}
+
+	h := &appHost{cfg: config.Default()}
+
+	cases := []struct {
+		mode       render.WindowMode
+		wantFS     bool
+		wantBLFS   bool
+		wantBLWin  bool
+	}{
+		{render.WindowModeWindowed, false, false, false},
+		{render.WindowModeFullscreen, true, false, false},
+		{render.WindowModeBorderlessFullscreen, false, true, false},
+		{render.WindowModeBorderless, false, false, true},
+	}
+
+	for _, tc := range cases {
+		items := h.BuildMenu(tc.mode, false)
+		fsIt := findItem(items, "Fullscreen (F11)")
+		blfsIt := findItem(items, "Borderless Fullscreen (Shift+F11)")
+		blIt := findItem(items, "Borderless Window (B)")
+		if fsIt == nil || blfsIt == nil || blIt == nil {
+			t.Fatalf("missing window mode menu items for %v", tc.mode)
+		}
+		if fsIt.Checked != tc.wantFS || blfsIt.Checked != tc.wantBLFS || blIt.Checked != tc.wantBLWin {
+			t.Fatalf("mode %v checked = (fs=%v blfs=%v bl=%v), want (%v %v %v)",
+				tc.mode, fsIt.Checked, blfsIt.Checked, blIt.Checked, tc.wantFS, tc.wantBLFS, tc.wantBLWin)
+		}
+	}
+
+	items := h.BuildMenu(render.WindowModeWindowed, false)
+	if act := h.HandleMenu(findItem(items, "Fullscreen (F11)").ID); !act.ToggleFullscreen || act.ToggleBorderlessFullscreen || act.ToggleBorderlessWindow {
+		t.Fatalf("Fullscreen menu action = %+v", act)
+	}
+	if act := h.HandleMenu(findItem(items, "Borderless Fullscreen (Shift+F11)").ID); !act.ToggleBorderlessFullscreen || act.ToggleFullscreen || act.ToggleBorderlessWindow {
+		t.Fatalf("Borderless Fullscreen menu action = %+v", act)
+	}
+	if act := h.HandleMenu(findItem(items, "Borderless Window (B)").ID); !act.ToggleBorderlessWindow || act.ToggleFullscreen || act.ToggleBorderlessFullscreen {
+		t.Fatalf("Borderless Window menu action = %+v", act)
+	}
+}
+
+func TestResolveWindowModeFlags(t *testing.T) {
+	// Preserves saved mode when no window mode flag is passed.
+	if got, err := resolveWindowModeFlags(config.WindowModeBorderless, map[string]bool{}, false, false, false); err != nil || got != config.WindowModeBorderless {
+		t.Fatalf("preserve saved mode got (%q, %v)", got, err)
+	}
+	// Explicit true selects the corresponding mode.
+	if got, err := resolveWindowModeFlags(config.WindowModeWindowed, map[string]bool{"borderless": true}, false, false, true); err != nil || got != config.WindowModeBorderless {
+		t.Fatalf("-borderless got (%q, %v)", got, err)
+	}
+	if got, err := resolveWindowModeFlags(config.WindowModeFullscreen, map[string]bool{"borderless-fullscreen": true}, false, true, false); err != nil || got != config.WindowModeBorderlessFullscreen {
+		t.Fatalf("-borderless-fullscreen got (%q, %v)", got, err)
+	}
+	// Explicit false clears only the matching saved mode back to windowed.
+	if got, err := resolveWindowModeFlags(config.WindowModeBorderless, map[string]bool{"borderless": true}, false, false, false); err != nil || got != config.WindowModeWindowed {
+		t.Fatalf("-borderless=false got (%q, %v)", got, err)
+	}
+	if got, err := resolveWindowModeFlags(config.WindowModeFullscreen, map[string]bool{"borderless": true}, false, false, false); err != nil || got != config.WindowModeFullscreen {
+		t.Fatalf("unrelated -borderless=false should keep fullscreen, got (%q, %v)", got, err)
+	}
+	// Mutual exclusion rejects two enabled flags.
+	if _, err := resolveWindowModeFlags(config.WindowModeWindowed, map[string]bool{"fullscreen": true, "borderless": true}, true, false, true); err == nil {
+		t.Fatal("expected error when both -fullscreen and -borderless are true")
+	}
 }

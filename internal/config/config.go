@@ -6,6 +6,15 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
+)
+
+// Supported persisted window modes.
+const (
+	WindowModeWindowed             = "windowed"
+	WindowModeBorderless           = "borderless"
+	WindowModeBorderlessFullscreen = "borderless_fullscreen"
+	WindowModeFullscreen           = "fullscreen"
 )
 
 // Config holds persisted viewer settings.
@@ -23,6 +32,7 @@ type Config struct {
 	Muted         bool    `json:"muted"`
 	VSync         bool    `json:"vsync"`
 	Fullscreen    bool    `json:"fullscreen"`
+	WindowMode    string  `json:"window_mode,omitempty"`
 	Display       string  `json:"display"`
 	VcamEnabled   bool    `json:"vcam_enabled"`
 	WinX          int32   `json:"win_x,omitempty"`
@@ -53,8 +63,29 @@ func Default() Config {
 		AudioIn:       "auto",
 		AudioOut:      "default",
 		Volume:        1.0,
+		WindowMode:    WindowModeWindowed,
 		Display:       "primary",
 		AVSyncEnabled: true,
+	}
+}
+
+// NormalizeWindowMode canonicalizes a persisted window_mode string, falling
+// back to the legacy fullscreen boolean when window_mode is empty or invalid.
+func NormalizeWindowMode(mode string, legacyFullscreen bool) string {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case WindowModeWindowed:
+		return WindowModeWindowed
+	case WindowModeBorderless:
+		return WindowModeBorderless
+	case WindowModeBorderlessFullscreen, "borderless-fullscreen":
+		return WindowModeBorderlessFullscreen
+	case WindowModeFullscreen:
+		return WindowModeFullscreen
+	default:
+		if legacyFullscreen {
+			return WindowModeFullscreen
+		}
+		return WindowModeWindowed
 	}
 }
 
@@ -77,9 +108,15 @@ func Load(path string) (Config, error) {
 		}
 		return cfg, err
 	}
+	// Clear WindowMode before unmarshaling so legacy configs with only
+	// "fullscreen": true resolve to WindowModeFullscreen rather than Default()'s
+	// "windowed".
+	cfg.WindowMode = ""
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return Default(), err
 	}
+	cfg.WindowMode = NormalizeWindowMode(cfg.WindowMode, cfg.Fullscreen)
+	cfg.Fullscreen = cfg.WindowMode == WindowModeFullscreen
 	if cfg.Width <= 0 || cfg.Height <= 0 {
 		cfg.Width, cfg.Height = 1920, 1080
 	}

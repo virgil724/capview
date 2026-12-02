@@ -15,16 +15,34 @@ func platformPresentationSupport(inst *vk.InstanceFuncs, pd vk.PhysicalDevice, q
 
 type win32Window struct {
 	hwnd          uintptr
-	borderless    bool
+	mode          WindowMode
+	drag          win.BorderlessDrag
 	savedRect     win.RECT
 	cursorVisible bool
 	pending       []winAction
 	restoreAwake  func()
 }
 
+func toWinWindowMode(m WindowMode) win.WindowMode {
+	switch m {
+	case WindowModeBorderless:
+		return win.WindowModeBorderless
+	case WindowModeBorderlessFullscreen:
+		return win.WindowModeBorderlessFullscreen
+	case WindowModeFullscreen:
+		return win.WindowModeFullscreen
+	default:
+		return win.WindowModeWindowed
+	}
+}
+
 func newViewerWindow(cfg Config, title string) (viewerWindow, error) {
 	win.SetDPIAware()
-	w := &win32Window{borderless: cfg.Fullscreen, cursorVisible: true}
+	w := &win32Window{
+		mode:          cfg.initialWindowMode(),
+		drag:          win.NewBorderlessDrag(win.DefaultMinWindowW, win.DefaultMinWindowH),
+		cursorVisible: true,
+	}
 	targetRect, err := resolveDisplayRect(win.Factory{}, cfg.Display)
 	if err != nil {
 		return nil, err
@@ -34,13 +52,17 @@ func newViewerWindow(cfg Config, title string) (viewerWindow, error) {
 		w.savedRect = win.RECT(*r)
 	}
 	initRect := w.savedRect
-	if w.borderless {
+	if w.mode.IsFullscreen() {
 		initRect = targetRect
 	}
 
 	wndProc := win.NewWndProc(func(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
+		if handled, ret := w.drag.HandleMessage(hwnd, w.mode.IsBorderlessWindow(), msg, wp, lp); handled {
+			return ret
+		}
 		switch msg {
 		case win.WM_CLOSE, win.WM_DESTROY:
+			w.drag.Cancel()
 			w.pending = append(w.pending, actQuit)
 			return 0
 		case win.WM_SIZE:
@@ -50,6 +72,7 @@ func newViewerWindow(cfg Config, title string) (viewerWindow, error) {
 			w.pending = append(w.pending, actMouseMove)
 			return 0
 		case win.WM_RBUTTONUP:
+			w.drag.Cancel()
 			w.pending = append(w.pending, actMenu)
 			return 0
 		case win.WM_MOUSEWHEEL:
@@ -64,8 +87,18 @@ func newViewerWindow(cfg Config, title string) (viewerWindow, error) {
 			case win.VK_ESCAPE, win.VK_Q:
 				w.pending = append(w.pending, actQuit)
 				return 0
-			case win.VK_F11, win.VK_F:
+			case win.VK_F11:
+				if win.IsShiftDown() {
+					w.pending = append(w.pending, actToggleBorderlessFS)
+				} else {
+					w.pending = append(w.pending, actToggleFS)
+				}
+				return 0
+			case win.VK_F:
 				w.pending = append(w.pending, actToggleFS)
+				return 0
+			case win.VK_B:
+				w.pending = append(w.pending, actToggleBorderless)
 				return 0
 			case win.VK_V:
 				w.pending = append(w.pending, actToggleVSync)
@@ -89,7 +122,7 @@ func newViewerWindow(cfg Config, title string) (viewerWindow, error) {
 		return win.DefWindowProc(hwnd, msg, wp, lp)
 	})
 
-	hwnd, err := win.CreateViewerWindow("capview_vk_wnd", title, initRect, w.borderless, wndProc)
+	hwnd, err := win.CreateViewerWindow("capview_vk_wnd", title, initRect, toWinWindowMode(w.mode), wndProc)
 	if err != nil {
 		return nil, err
 	}
@@ -117,17 +150,20 @@ func (w *win32Window) Pump() []winAction {
 
 func (w *win32Window) ClientSize() (int, int) { return win.GetClientSize(w.hwnd) }
 
-func (w *win32Window) Fullscreen() bool { return w.borderless }
+func (w *win32Window) WindowMode() WindowMode { return w.mode }
 
-func (w *win32Window) SetFullscreen(on bool) {
-	if on == w.borderless {
+func (w *win32Window) SetWindowMode(mode WindowMode) {
+	if mode == w.mode {
 		return
 	}
-	if !w.borderless {
-		w.savedRect = win.GetWindowRect(w.hwnd)
+	w.drag.Cancel()
+	if !w.mode.IsFullscreen() {
+		if cw, ch := win.GetClientSize(w.hwnd); cw > 0 && ch > 0 {
+			w.savedRect = win.GetWindowRect(w.hwnd)
+		}
 	}
-	w.borderless = on
-	win.SetBorderless(w.hwnd, w.borderless, w.savedRect)
+	w.mode = mode
+	win.SetWindowMode(w.hwnd, toWinWindowMode(mode), w.savedRect)
 }
 
 func (w *win32Window) SetTitle(title string) { win.SetWindowTitle(w.hwnd, title) }
@@ -144,13 +180,16 @@ func (w *win32Window) ShowMenu(items []MenuItem) uint32 {
 }
 
 func (w *win32Window) WindowRect() Rect {
-	if !w.borderless {
-		w.savedRect = win.GetWindowRect(w.hwnd)
+	if !w.mode.IsFullscreen() {
+		if cw, ch := win.GetClientSize(w.hwnd); cw > 0 && ch > 0 {
+			w.savedRect = win.GetWindowRect(w.hwnd)
+		}
 	}
 	return Rect(w.savedRect)
 }
 
 func (w *win32Window) Close() {
+	w.drag.Cancel()
 	w.SetCursorVisible(true)
 	if w.hwnd != 0 {
 		win.DestroyWindow(w.hwnd)

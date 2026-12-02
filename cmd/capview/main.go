@@ -416,7 +416,7 @@ type appHost struct {
 	runSetupCheckFn    func(cfg config.Config) setupcheck.Report
 
 	// Menu action map populated on BuildMenu and consumed on HandleMenu.
-	menuActions map[uint32]func() (toggleFS, toggleVSync, quit bool)
+	menuActions map[uint32]func() render.MenuAction
 }
 
 func (h *appHost) baseContext() context.Context {
@@ -886,13 +886,13 @@ func (h *appHost) Audio() render.AudioControl {
 	return h.aud
 }
 
-func (h *appHost) BuildMenu(fullscreen, vsync bool) []render.MenuItem {
+func (h *appHost) BuildMenu(mode render.WindowMode, vsync bool) []render.MenuItem {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
-	h.menuActions = make(map[uint32]func() (bool, bool, bool))
+	h.menuActions = make(map[uint32]func() render.MenuAction)
 	nextID := uint32(100)
-	addAction := func(fn func() (bool, bool, bool)) uint32 {
+	addAction := func(fn func() render.MenuAction) uint32 {
 		id := nextID
 		nextID++
 		h.menuActions[id] = fn
@@ -905,7 +905,7 @@ func (h *appHost) BuildMenu(fullscreen, vsync bool) []render.MenuItem {
 		for _, d := range devs {
 			devName := d
 			vidItems = append(vidItems, render.MenuItem{
-				ID:      addAction(func() (bool, bool, bool) { h.switchVideoDevice(devName); return false, false, false }),
+				ID:      addAction(func() render.MenuAction { h.switchVideoDevice(devName); return render.MenuAction{} }),
 				Label:   devName,
 				Checked: h.vid != nil && strings.EqualFold(h.vid.Mode.Device, devName),
 			})
@@ -926,7 +926,7 @@ func (h *appHost) BuildMenu(fullscreen, vsync bool) []render.MenuItem {
 					math.Abs(h.vid.Mode.FPS-mode.FPS) < 0.5 &&
 					h.vid.Mode.FourCC == mode.FourCC
 				modeItems = append(modeItems, render.MenuItem{
-					ID:      addAction(func() (bool, bool, bool) { h.switchVideoMode(mode); return false, false, false }),
+					ID:      addAction(func() render.MenuAction { h.switchVideoMode(mode); return render.MenuAction{} }),
 					Label:   fmt.Sprintf("%dx%d @ %.0f fps (%s)", mode.Width, mode.Height, math.Round(mode.FPS), mode.FourCC),
 					Checked: cur,
 				})
@@ -952,19 +952,19 @@ func (h *appHost) BuildMenu(fullscreen, vsync bool) []render.MenuItem {
 	}
 	var audInItems []render.MenuItem
 	audInItems = append(audInItems, render.MenuItem{
-		ID:      addAction(func() (bool, bool, bool) { h.switchAudioIn("", true); return false, false, false }),
+		ID:      addAction(func() render.MenuAction { h.switchAudioIn("", true); return render.MenuAction{} }),
 		Label:   "Disabled",
 		Checked: h.cfg.AudioDisabled,
 	})
 	audInItems = append(audInItems, render.MenuItem{
-		ID:      addAction(func() (bool, bool, bool) { h.switchAudioIn("auto", false); return false, false, false }),
+		ID:      addAction(func() render.MenuAction { h.switchAudioIn("auto", false); return render.MenuAction{} }),
 		Label:   "Auto (match video card)",
 		Checked: !h.cfg.AudioDisabled && strings.EqualFold(h.cfg.AudioIn, "auto"),
 	})
 	for _, ep := range inEps {
 		name := ep
 		audInItems = append(audInItems, render.MenuItem{
-			ID:      addAction(func() (bool, bool, bool) { h.switchAudioIn(name, false); return false, false, false }),
+			ID:      addAction(func() render.MenuAction { h.switchAudioIn(name, false); return render.MenuAction{} }),
 			Label:   name,
 			Checked: !h.cfg.AudioDisabled && h.aud != nil && strings.EqualFold(h.aud.InputName, name),
 		})
@@ -972,14 +972,14 @@ func (h *appHost) BuildMenu(fullscreen, vsync bool) []render.MenuItem {
 
 	var audOutItems []render.MenuItem
 	audOutItems = append(audOutItems, render.MenuItem{
-		ID:      addAction(func() (bool, bool, bool) { h.switchAudioOut("default"); return false, false, false }),
+		ID:      addAction(func() render.MenuAction { h.switchAudioOut("default"); return render.MenuAction{} }),
 		Label:   "System Default",
 		Checked: strings.EqualFold(h.cfg.AudioOut, "default") || h.cfg.AudioOut == "",
 	})
 	for _, ep := range outEps {
 		name := ep
 		audOutItems = append(audOutItems, render.MenuItem{
-			ID:      addAction(func() (bool, bool, bool) { h.switchAudioOut(name); return false, false, false }),
+			ID:      addAction(func() render.MenuAction { h.switchAudioOut(name); return render.MenuAction{} }),
 			Label:   name,
 			Checked: !strings.EqualFold(h.cfg.AudioOut, "default") && h.aud != nil && strings.EqualFold(h.aud.OutputName, name),
 		})
@@ -1000,7 +1000,7 @@ func (h *appHost) BuildMenu(fullscreen, vsync bool) []render.MenuItem {
 	for _, c := range audio.MirrorChoices(outInfos, mainOutID, curMirror) {
 		id := c.ID
 		mirrorItems = append(mirrorItems, render.MenuItem{
-			ID:       addAction(func() (bool, bool, bool) { h.switchAudioMirror(id); return false, false, false }),
+			ID:       addAction(func() render.MenuAction { h.switchAudioMirror(id); return render.MenuAction{} }),
 			Label:    c.Label,
 			Checked:  c.Checked,
 			Disabled: c.Disabled || (id != "" && !audRunning),
@@ -1017,28 +1017,38 @@ func (h *appHost) BuildMenu(fullscreen, vsync bool) []render.MenuItem {
 		{Label: "Audio Mirror Output", Submenu: mirrorItems},
 		{Separator: true},
 		{
-			ID:      addAction(func() (bool, bool, bool) { return true, false, false }),
+			ID:      addAction(func() render.MenuAction { return render.MenuAction{ToggleFullscreen: true} }),
 			Label:   "Fullscreen (F11)",
-			Checked: fullscreen,
+			Checked: mode == render.WindowModeFullscreen,
 		},
 		{
-			ID:      addAction(func() (bool, bool, bool) { return false, true, false }),
+			ID:      addAction(func() render.MenuAction { return render.MenuAction{ToggleBorderlessFullscreen: true} }),
+			Label:   "Borderless Fullscreen (Shift+F11)",
+			Checked: mode == render.WindowModeBorderlessFullscreen,
+		},
+		{
+			ID:      addAction(func() render.MenuAction { return render.MenuAction{ToggleBorderlessWindow: true} }),
+			Label:   "Borderless Window (B)",
+			Checked: mode == render.WindowModeBorderless,
+		},
+		{
+			ID:      addAction(func() render.MenuAction { return render.MenuAction{ToggleVSync: true} }),
 			Label:   "Low-Latency VRR / Tearing (V)",
 			Checked: !vsync,
 		},
 		{
-			ID: addAction(func() (bool, bool, bool) {
+			ID: addAction(func() render.MenuAction {
 				if h.aud != nil {
 					h.aud.ToggleMute()
 				}
-				return false, false, false
+				return render.MenuAction{}
 			}),
 			Label:    "Mute Audio (M)",
 			Checked:  muted,
 			Disabled: h.aud == nil,
 		},
 		{
-			ID:      addAction(func() (bool, bool, bool) { h.toggleSpout(); return false, false, false }),
+			ID:      addAction(func() render.MenuAction { h.toggleSpout(); return render.MenuAction{} }),
 			Label:   "Spout Output",
 			Checked: h.spoutRunning(),
 		},
@@ -1053,19 +1063,19 @@ func (h *appHost) BuildMenu(fullscreen, vsync bool) []render.MenuItem {
 			Label: "Virtual Camera",
 			Submenu: []render.MenuItem{
 				{
-					ID:       addAction(func() (bool, bool, bool) { h.enableVirtualCamera(); return false, false, false }),
+					ID:       addAction(func() render.MenuAction { h.enableVirtualCamera(); return render.MenuAction{} }),
 					Label:    enableLabel,
 					Checked:  vcamOn && !needsOSReinstall,
 					Disabled: vcamOn && !needsOSReinstall,
 				},
 				{
-					ID:       addAction(func() (bool, bool, bool) { h.disableVirtualCamera(); return false, false, false }),
+					ID:       addAction(func() render.MenuAction { h.disableVirtualCamera(); return render.MenuAction{} }),
 					Label:    "Disable",
 					Disabled: !vcamOn,
 				},
 				{Separator: true},
 				{
-					ID:       addAction(func() (bool, bool, bool) { h.uninstallVirtualCamera(); return false, false, false }),
+					ID:       addAction(func() render.MenuAction { h.uninstallVirtualCamera(); return render.MenuAction{} }),
 					Label:    "Uninstall",
 					Disabled: !st.AnyRegistered,
 				},
@@ -1075,7 +1085,7 @@ func (h *appHost) BuildMenu(fullscreen, vsync bool) []render.MenuItem {
 
 	syncMenu := []render.MenuItem{
 		{
-			ID:      addAction(func() (bool, bool, bool) { h.toggleAVSync(); return false, false, false }),
+			ID:      addAction(func() render.MenuAction { h.toggleAVSync(); return render.MenuAction{} }),
 			Label:   "Auto Sync",
 			Checked: h.cfg.AVSyncEnabled,
 		},
@@ -1113,7 +1123,7 @@ func (h *appHost) BuildMenu(fullscreen, vsync bool) []render.MenuItem {
 		if paired, ok := audio.PairCalibrationCapture(mirrorEP, inInfos); ok {
 			pairedID := paired.ID
 			syncMenu = append(syncMenu, render.MenuItem{
-				ID:    addAction(func() (bool, bool, bool) { h.startCalibrateAsync(pairedID); return false, false, false }),
+				ID:    addAction(func() render.MenuAction { h.startCalibrateAsync(pairedID); return render.MenuAction{} }),
 				Label: "Calibrate",
 			})
 		} else {
@@ -1124,7 +1134,7 @@ func (h *appHost) BuildMenu(fullscreen, vsync bool) []render.MenuItem {
 				}
 				inID := in.ID
 				calWith = append(calWith, render.MenuItem{
-					ID:    addAction(func() (bool, bool, bool) { h.startCalibrateAsync(inID); return false, false, false }),
+					ID:    addAction(func() render.MenuAction { h.startCalibrateAsync(inID); return render.MenuAction{} }),
 					Label: in.Name,
 				})
 			}
@@ -1141,17 +1151,17 @@ func (h *appHost) BuildMenu(fullscreen, vsync bool) []render.MenuItem {
 	syncMenu = append(syncMenu,
 		render.MenuItem{Separator: true},
 		render.MenuItem{
-			ID:       addAction(func() (bool, bool, bool) { h.adjustAVSyncOffset(+10); return false, false, false }),
+			ID:       addAction(func() render.MenuAction { h.adjustAVSyncOffset(+10); return render.MenuAction{} }),
 			Label:    "Delay Audio +10 ms",
 			Disabled: h.cfg.AVSyncOffsetMS >= avsync.MaxOffsetMS,
 		},
 		render.MenuItem{
-			ID:       addAction(func() (bool, bool, bool) { h.adjustAVSyncOffset(-10); return false, false, false }),
+			ID:       addAction(func() render.MenuAction { h.adjustAVSyncOffset(-10); return render.MenuAction{} }),
 			Label:    "Delay Video +10 ms",
 			Disabled: h.cfg.AVSyncOffsetMS <= avsync.MinOffsetMS,
 		},
 		render.MenuItem{
-			ID:       addAction(func() (bool, bool, bool) { h.resetAVSyncOffset(); return false, false, false }),
+			ID:       addAction(func() render.MenuAction { h.resetAVSyncOffset(); return render.MenuAction{} }),
 			Label:    "Reset Offset (0 ms)",
 			Disabled: h.cfg.AVSyncOffsetMS == 0,
 		},
@@ -1177,27 +1187,27 @@ func (h *appHost) BuildMenu(fullscreen, vsync bool) []render.MenuItem {
 	items = append(items,
 		render.MenuItem{Separator: true},
 		render.MenuItem{
-			ID:       addAction(func() (bool, bool, bool) { h.startSetupCheckAsync(); return false, false, false }),
+			ID:       addAction(func() render.MenuAction { h.startSetupCheckAsync(); return render.MenuAction{} }),
 			Label:    "Setup Check...",
 			Disabled: h.setupChecking.Load(),
 		},
 		render.MenuItem{Separator: true},
 		render.MenuItem{
-			ID:    addAction(func() (bool, bool, bool) { return false, false, true }),
+			ID:    addAction(func() render.MenuAction { return render.MenuAction{Quit: true} }),
 			Label: "Quit (ESC)",
 		},
 	)
 	return items
 }
 
-func (h *appHost) HandleMenu(id uint32) (toggleFS, toggleVSync, quit bool) {
+func (h *appHost) HandleMenu(id uint32) render.MenuAction {
 	h.mu.Lock()
 	fn := h.menuActions[id]
 	h.mu.Unlock()
 	if fn != nil {
 		return fn()
 	}
-	return false, false, false
+	return render.MenuAction{}
 }
 
 func (h *appHost) switchVideoDevice(dev string) {
@@ -1472,9 +1482,40 @@ func parseConfigPathArg(args []string) string {
 	return config.DefaultPath()
 }
 
+func resolveWindowModeFlags(cfgMode string, setFlags map[string]bool, fullscreen, borderlessFS, borderless bool) (string, error) {
+	var selected []string
+	if setFlags["fullscreen"] && fullscreen {
+		selected = append(selected, config.WindowModeFullscreen)
+	}
+	if setFlags["borderless-fullscreen"] && borderlessFS {
+		selected = append(selected, config.WindowModeBorderlessFullscreen)
+	}
+	if setFlags["borderless"] && borderless {
+		selected = append(selected, config.WindowModeBorderless)
+	}
+	if len(selected) > 1 {
+		return "", errors.New("only one of -fullscreen, -borderless-fullscreen, and -borderless may be enabled at once")
+	}
+	if len(selected) == 1 {
+		return selected[0], nil
+	}
+	cur := config.NormalizeWindowMode(cfgMode, false)
+	if setFlags["fullscreen"] && !fullscreen && cur == config.WindowModeFullscreen {
+		cur = config.WindowModeWindowed
+	}
+	if setFlags["borderless-fullscreen"] && !borderlessFS && cur == config.WindowModeBorderlessFullscreen {
+		cur = config.WindowModeWindowed
+	}
+	if setFlags["borderless"] && !borderless && cur == config.WindowModeBorderless {
+		cur = config.WindowModeWindowed
+	}
+	return cur, nil
+}
+
 func runView(args []string) error {
 	cfgPath := parseConfigPathArg(args)
 	cfg, _ := config.Load(cfgPath)
+	initialMode := config.NormalizeWindowMode(cfg.WindowMode, cfg.Fullscreen)
 
 	fs := flag.NewFlagSet("capview", flag.ExitOnError)
 	_ = fs.String("config", cfgPath, "path to config.json")
@@ -1483,7 +1524,9 @@ func runView(args []string) error {
 	fps := fs.Float64("fps", cfg.FPS, "target capture frame rate")
 	format := fs.String("format", cfg.Format, "pixel format: auto, NV12, or YUY2")
 	display := fs.String("display", cfg.Display, "target display (e.g. '\\\\.\\DISPLAY2' or 'primary')")
-	fullscreen := fs.Bool("fullscreen", cfg.Fullscreen, "start in borderless fullscreen (press F11/F/Alt+Enter to toggle)")
+	fullscreen := fs.Bool("fullscreen", initialMode == config.WindowModeFullscreen, "start in fullscreen (topmost borderless; press F11/F/Alt+Enter to toggle)")
+	borderlessFS := fs.Bool("borderless-fullscreen", initialMode == config.WindowModeBorderlessFullscreen, "start in non-topmost borderless fullscreen (press Shift+F11 to toggle)")
+	borderless := fs.Bool("borderless", initialMode == config.WindowModeBorderless, "start in resizable borderless window mode (press B to toggle)")
 	vsync := fs.Bool("vsync", cfg.VSync, "wait for display vblank instead of VRR / ALLOW_TEARING")
 	printStats := fs.Bool("stats", true, "print 1-second latency stats to stdout")
 	noAudio := fs.Bool("no-audio", cfg.AudioDisabled, "disable WASAPI audio passthrough")
@@ -1550,9 +1593,12 @@ func runView(args []string) error {
 	if setFlags["display"] {
 		cfg.Display = *display
 	}
-	if setFlags["fullscreen"] {
-		cfg.Fullscreen = *fullscreen
+	resolvedMode, err := resolveWindowModeFlags(initialMode, setFlags, *fullscreen, *borderlessFS, *borderless)
+	if err != nil {
+		return err
 	}
+	cfg.WindowMode = resolvedMode
+	cfg.Fullscreen = resolvedMode == config.WindowModeFullscreen
 	if setFlags["vsync"] {
 		cfg.VSync = *vsync
 	}
@@ -1706,7 +1752,7 @@ func runView(args []string) error {
 		host.mu.Unlock()
 	}()
 
-	fmt.Println("hotkeys: [Right-Click] menu | [F11 / F / Alt+Enter] fullscreen | [V] toggle VRR/VSync | [M] mute | [Up/Down/Wheel] volume | [ESC / Q] quit")
+	fmt.Println("hotkeys: [Right-Click] menu | [F11 / F / Alt+Enter] fullscreen | [Shift+F11] borderless fullscreen | [B] borderless window | [V] toggle VRR/VSync | [M] mute | [Up/Down/Wheel] volume | [ESC / Q] quit")
 
 	var savedRect *render.Rect
 	if cfg.WinW >= 320 && cfg.WinH >= 180 {
@@ -1714,10 +1760,12 @@ func runView(args []string) error {
 		savedRect = &r
 	}
 
+	initRenderMode := render.ParseWindowMode(cfg.WindowMode, cfg.Fullscreen)
 	finalState, err := render.Run(render.Config{
 		Renderer:   rend,
 		Display:    cfg.Display,
-		Fullscreen: cfg.Fullscreen,
+		WindowMode: initRenderMode,
+		Fullscreen: initRenderMode == render.WindowModeFullscreen,
 		VSync:      cfg.VSync,
 		SavedRect:  savedRect,
 		PrintStats: *printStats,
@@ -1738,7 +1786,8 @@ func runView(args []string) error {
 			host.cfg.Volume = host.aud.Volume()
 			host.cfg.Muted = host.aud.Muted()
 		}
-		host.cfg.Fullscreen = finalState.Fullscreen
+		host.cfg.WindowMode = finalState.WindowMode.String()
+		host.cfg.Fullscreen = finalState.WindowMode == render.WindowModeFullscreen
 		host.cfg.VSync = finalState.VSync
 		if w := finalState.WindowRect.Right - finalState.WindowRect.Left; w >= 320 {
 			if h := finalState.WindowRect.Bottom - finalState.WindowRect.Top; h >= 180 {

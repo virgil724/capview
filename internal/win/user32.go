@@ -31,7 +31,12 @@ var (
 	procMonitorFromWindow             = modUser32.NewProc("MonitorFromWindow")
 	procGetMonitorInfoW               = modUser32.NewProc("GetMonitorInfoW")
 	procLoadCursorW                   = modUser32.NewProc("LoadCursorW")
+	procSetCursor                     = modUser32.NewProc("SetCursor")
 	procShowCursor                    = modUser32.NewProc("ShowCursor")
+	procSetCapture                    = modUser32.NewProc("SetCapture")
+	procReleaseCapture                = modUser32.NewProc("ReleaseCapture")
+	procGetKeyState                   = modUser32.NewProc("GetKeyState")
+	procGetDpiForWindow               = modUser32.NewProc("GetDpiForWindow")
 	procCreatePopupMenu               = modUser32.NewProc("CreatePopupMenu")
 	procAppendMenuW                   = modUser32.NewProc("AppendMenuW")
 	procTrackPopupMenu                = modUser32.NewProc("TrackPopupMenu")
@@ -46,20 +51,26 @@ var (
 
 // Window messages, keys and styles.
 const (
-	WM_DESTROY    = 0x0002
-	WM_SIZE       = 0x0005
-	WM_CLOSE      = 0x0010
-	WM_KEYDOWN    = 0x0100
-	WM_SYSKEYDOWN = 0x0104
-	WM_MOUSEMOVE  = 0x0200
-	WM_RBUTTONUP  = 0x0205
-	WM_MOUSEWHEEL = 0x020A
+	WM_DESTROY        = 0x0002
+	WM_SIZE           = 0x0005
+	WM_CLOSE          = 0x0010
+	WM_SETCURSOR      = 0x0020
+	WM_KEYDOWN        = 0x0100
+	WM_SYSKEYDOWN     = 0x0104
+	WM_MOUSEMOVE      = 0x0200
+	WM_LBUTTONDOWN    = 0x0201
+	WM_LBUTTONUP      = 0x0202
+	WM_RBUTTONUP      = 0x0205
+	WM_MOUSEWHEEL     = 0x020A
+	WM_CAPTURECHANGED = 0x0215
 
 	VK_RETURN = 0x0D
+	VK_SHIFT  = 0x10
 	VK_ESCAPE = 0x1B
 	VK_UP     = 0x26
 	VK_DOWN   = 0x28
 	VK_F11    = 0x7A
+	VK_B      = 0x42
 	VK_F      = 0x46
 	VK_M      = 0x4D
 	VK_Q      = 0x51
@@ -71,6 +82,9 @@ const (
 
 	GWL_STYLE = ^uintptr(15) // -16
 
+	SWP_NOSIZE        = 0x0001
+	SWP_NOZORDER      = 0x0004
+	SWP_NOACTIVATE    = 0x0010
 	SWP_NOOWNERZORDER = 0x0200
 	SWP_FRAMECHANGED  = 0x0020
 	HWND_TOP          = 0
@@ -78,9 +92,28 @@ const (
 	HWND_NOTOPMOST    = ^uintptr(1) // -2
 	WS_EX_TOPMOST     = 0x00000008
 
+	HTCLIENT = 1
+
 	MONITOR_DEFAULTTONEAREST = 2
 	IDC_ARROW                = 32512
+	IDC_SIZENWSE             = 32642
+	IDC_SIZENESW             = 32643
+	IDC_SIZEWE               = 32644
+	IDC_SIZENS               = 32645
 	PM_REMOVE                = 0x0001
+)
+
+// POINT is a Win32 screen/client coordinate.
+type POINT struct{ X, Y int32 }
+
+// WindowMode describes the Win32 presentation style and Z-order of the viewer.
+type WindowMode int
+
+const (
+	WindowModeWindowed WindowMode = iota
+	WindowModeBorderless
+	WindowModeBorderlessFullscreen
+	WindowModeFullscreen
 )
 
 // KeepAwake prevents display sleep / screen saver while viewing.
@@ -174,9 +207,31 @@ func CreateHiddenWindow(class string) (uintptr, error) {
 	return h, nil
 }
 
-// CreateViewerWindow creates either a borderless fullscreen window covering r
-// or a standard resizable window positioned at r.
-func CreateViewerWindow(class, title string, r RECT, borderless bool, wndProc uintptr) (uintptr, error) {
+// IsShiftDown reports whether either Shift key is currently pressed.
+func IsShiftDown() bool {
+	r, _, _ := procGetKeyState.Call(VK_SHIFT)
+	return (uint16(r) & 0x8000) != 0
+}
+
+// GetCursorPos returns the current cursor position in screen coordinates.
+func GetCursorPos() (POINT, bool) {
+	var pt POINT
+	r, _, _ := procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
+	return pt, r != 0
+}
+
+// GetWindowDPI returns the DPI for hwnd, falling back to 96 on older Windows builds.
+func GetWindowDPI(hwnd uintptr) uint32 {
+	if procGetDpiForWindow.Find() == nil {
+		if dpi, _, _ := procGetDpiForWindow.Call(hwnd); dpi > 0 {
+			return uint32(dpi)
+		}
+	}
+	return 96
+}
+
+// CreateViewerWindow creates the viewer window positioned at r using mode.
+func CreateViewerWindow(class, title string, r RECT, mode WindowMode, wndProc uintptr) (uintptr, error) {
 	inst, _, _ := procGetModuleHandleW.Call(0)
 	cls, _ := windows.UTF16PtrFromString(class)
 	ttl, _ := windows.UTF16PtrFromString(title)
@@ -192,7 +247,10 @@ func CreateViewerWindow(class, title string, r RECT, borderless bool, wndProc ui
 
 	style := uintptr(WS_OVERLAPPEDWINDOW | WS_VISIBLE)
 	exStyle := uintptr(0)
-	if borderless {
+	switch mode {
+	case WindowModeBorderless, WindowModeBorderlessFullscreen:
+		style = uintptr(WS_POPUP | WS_VISIBLE)
+	case WindowModeFullscreen:
 		style = uintptr(WS_POPUP | WS_VISIBLE)
 		exStyle = uintptr(WS_EX_TOPMOST)
 	}
@@ -226,26 +284,37 @@ func GetWindowRect(hwnd uintptr) RECT {
 	return r
 }
 
-// SetBorderless toggles a window between borderless fullscreen (covering its
-// current monitor) and a normal resizable window (restoring savedRect).
-func SetBorderless(hwnd uintptr, enable bool, savedRect RECT) {
-	if enable {
+// SetWindowMode applies style, Z-order, and bounds for mode (using the current
+// monitor rect for fullscreen modes and savedRect for windowed modes).
+func SetWindowMode(hwnd uintptr, mode WindowMode, savedRect RECT) {
+	switch mode {
+	case WindowModeFullscreen, WindowModeBorderlessFullscreen:
 		mon, _, _ := procMonitorFromWindow.Call(hwnd, MONITOR_DEFAULTTONEAREST)
 		var mi monitorInfo
 		mi.Size = uint32(unsafe.Sizeof(mi))
 		procGetMonitorInfoW.Call(mon, uintptr(unsafe.Pointer(&mi)))
+		zOrder := HWND_NOTOPMOST
+		if mode == WindowModeFullscreen {
+			zOrder = HWND_TOPMOST
+		}
 		procSetWindowLongPtrW.Call(hwnd, GWL_STYLE, uintptr(WS_POPUP|WS_VISIBLE))
-		procSetWindowPos.Call(hwnd, HWND_TOPMOST,
+		procSetWindowPos.Call(hwnd, zOrder,
 			uintptr(mi.Monitor.Left), uintptr(mi.Monitor.Top),
 			uintptr(mi.Monitor.Right-mi.Monitor.Left), uintptr(mi.Monitor.Bottom-mi.Monitor.Top),
 			SWP_NOOWNERZORDER|SWP_FRAMECHANGED)
-		return
+	case WindowModeBorderless:
+		procSetWindowLongPtrW.Call(hwnd, GWL_STYLE, uintptr(WS_POPUP|WS_VISIBLE))
+		procSetWindowPos.Call(hwnd, HWND_NOTOPMOST,
+			uintptr(savedRect.Left), uintptr(savedRect.Top),
+			uintptr(savedRect.Right-savedRect.Left), uintptr(savedRect.Bottom-savedRect.Top),
+			SWP_NOOWNERZORDER|SWP_FRAMECHANGED)
+	default:
+		procSetWindowLongPtrW.Call(hwnd, GWL_STYLE, uintptr(WS_OVERLAPPEDWINDOW|WS_VISIBLE))
+		procSetWindowPos.Call(hwnd, HWND_NOTOPMOST,
+			uintptr(savedRect.Left), uintptr(savedRect.Top),
+			uintptr(savedRect.Right-savedRect.Left), uintptr(savedRect.Bottom-savedRect.Top),
+			SWP_NOOWNERZORDER|SWP_FRAMECHANGED)
 	}
-	procSetWindowLongPtrW.Call(hwnd, GWL_STYLE, uintptr(WS_OVERLAPPEDWINDOW|WS_VISIBLE))
-	procSetWindowPos.Call(hwnd, HWND_NOTOPMOST,
-		uintptr(savedRect.Left), uintptr(savedRect.Top),
-		uintptr(savedRect.Right-savedRect.Left), uintptr(savedRect.Bottom-savedRect.Top),
-		SWP_NOOWNERZORDER|SWP_FRAMECHANGED)
 }
 
 func DestroyWindow(h uintptr) { procDestroyWindow.Call(h) }
