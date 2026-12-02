@@ -190,3 +190,92 @@ func TestAudioMirrorDownstreamMSRoundTrip(t *testing.T) {
 		t.Fatalf("unexpected clamped values: %+v", clamped.AudioMirrorDownstreamMS)
 	}
 }
+
+func TestWindowModeConfig(t *testing.T) {
+	def := Default()
+	if def.WindowMode != WindowModeWindowed || def.Fullscreen {
+		t.Fatalf("unexpected default window mode: mode=%q fullscreen=%v", def.WindowMode, def.Fullscreen)
+	}
+
+	p := filepath.Join(t.TempDir(), "config.json")
+
+	// Legacy config with fullscreen=true and no window_mode must load as fullscreen.
+	if err := os.WriteFile(p, []byte(`{"fullscreen": true}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	legacyFS, err := Load(p)
+	if err != nil {
+		t.Fatalf("Load legacy fullscreen=true: %v", err)
+	}
+	if legacyFS.WindowMode != WindowModeFullscreen || !legacyFS.Fullscreen {
+		t.Fatalf("legacy fullscreen=true got mode=%q fullscreen=%v", legacyFS.WindowMode, legacyFS.Fullscreen)
+	}
+
+	// Legacy config with fullscreen=false must load as windowed.
+	if err := os.WriteFile(p, []byte(`{"fullscreen": false}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	legacyWin, err := Load(p)
+	if err != nil {
+		t.Fatalf("Load legacy fullscreen=false: %v", err)
+	}
+	if legacyWin.WindowMode != WindowModeWindowed || legacyWin.Fullscreen {
+		t.Fatalf("legacy fullscreen=false got mode=%q fullscreen=%v", legacyWin.WindowMode, legacyWin.Fullscreen)
+	}
+
+	// All 4 modes round-trip via Save + Load with snake_case window_mode.
+	for _, tc := range []struct {
+		mode           string
+		wantFullscreen bool
+	}{
+		{mode: WindowModeWindowed, wantFullscreen: false},
+		{mode: WindowModeBorderless, wantFullscreen: false},
+		{mode: WindowModeBorderlessFullscreen, wantFullscreen: false},
+		{mode: WindowModeFullscreen, wantFullscreen: true},
+	} {
+		cfg := Default()
+		cfg.WindowMode = tc.mode
+		cfg.Fullscreen = tc.wantFullscreen
+		if err := Save(p, cfg); err != nil {
+			t.Fatalf("Save(%q): %v", tc.mode, err)
+		}
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatalf("ReadFile(%q): %v", tc.mode, err)
+		}
+		if !strings.Contains(string(raw), `"window_mode": "`+tc.mode+`"`) {
+			t.Fatalf("missing snake_case window_mode=%q in JSON:\n%s", tc.mode, raw)
+		}
+		got, err := Load(p)
+		if err != nil {
+			t.Fatalf("Load(%q): %v", tc.mode, err)
+		}
+		if got.WindowMode != tc.mode || got.Fullscreen != tc.wantFullscreen {
+			t.Fatalf("round-trip %q got mode=%q fullscreen=%v", tc.mode, got.WindowMode, got.Fullscreen)
+		}
+	}
+
+	// Hyphenated alias normalizes to borderless_fullscreen.
+	if err := os.WriteFile(p, []byte(`{"window_mode":"borderless-fullscreen","fullscreen":true}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	alias, err := Load(p)
+	if err != nil {
+		t.Fatalf("Load alias: %v", err)
+	}
+	if alias.WindowMode != WindowModeBorderlessFullscreen || alias.Fullscreen {
+		t.Fatalf("alias got mode=%q fullscreen=%v", alias.WindowMode, alias.Fullscreen)
+	}
+
+	// Invalid window_mode falls back to legacy fullscreen bool.
+	if err := os.WriteFile(p, []byte(`{"window_mode":"invalid","fullscreen":true}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	inv, err := Load(p)
+	if err != nil {
+		t.Fatalf("Load invalid: %v", err)
+	}
+	if inv.WindowMode != WindowModeFullscreen || !inv.Fullscreen {
+		t.Fatalf("invalid fallback got mode=%q fullscreen=%v", inv.WindowMode, inv.Fullscreen)
+	}
+}

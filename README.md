@@ -82,12 +82,14 @@ go build -ldflags="-s -w" -o capview-cli.exe ./cmd/capview
 .\capview.exe
 ```
 
-Settings (device, resolution/FPS, audio input/output, audio mirror, volume, mute, VRR/VSync, Spout output, Virtual Camera, Audience A/V Sync, window size/position) are saved automatically to `%APPDATA%\capview\config.json`.
+Settings (device, resolution/FPS, audio input/output, audio mirror, volume, mute, VRR/VSync, Spout output, Virtual Camera, Audience A/V Sync, window mode, window size/position) are saved automatically to `%APPDATA%\capview\config.json`.
 
 ### Controls
 
-- **Right-Click**: Native menu (switch Video Device, Resolution/FPS, Audio Input/Output, Audio Mirror Output, Fullscreen, VRR/VSync, Mute, Spout Output, Virtual Camera, Audience A/V Sync, Setup Check, Quit)
-- `F11` / `F` / `Alt+Enter`: Toggle borderless fullscreen (cursor auto-hides after 2s; engages Independent Flip / VRR for <1 ms display latency)
+- **Right-Click**: Native menu (switch Video Device, Resolution/FPS, Audio Input/Output, Audio Mirror Output, Fullscreen, Borderless Fullscreen, Borderless Window, VRR/VSync, Mute, Spout Output, Virtual Camera, Audience A/V Sync, Setup Check, Quit)
+- `F11` / `F` / `Alt+Enter`: Toggle Fullscreen (topmost borderless; cursor auto-hides after 2s; engages Independent Flip / VRR for <1 ms display latency)
+- `Shift+F11`: Toggle Borderless Fullscreen (non-topmost fullscreen; lets you `Alt+Tab` or layer other windows freely while keeping VRR / iFlip when focused)
+- `B`: Toggle Borderless Window (hides title bar and borders while keeping custom size/position; drag interior to move, drag edges/corners to resize)
 - `V`: Toggle VRR / `ALLOW_TEARING` vs VSync
 - `M`: Mute / unmute audio
 - `Up` / `Down` / Mouse Wheel: Volume +/- 5%

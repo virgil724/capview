@@ -4,6 +4,15 @@ All notable changes to `capview` are documented in this file.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-03
+
+### Added
+- **4-mode windowing on Windows (D3D11 & Vulkan)**:
+  - **Borderless Window (`B` / `-borderless`)**: frameless `WS_POPUP` window preserving custom size and position, with live left-drag interior movement and DPI-scaled 8-direction edge/corner resizing (minimum `320×180`) without freezing capture rendering or interfering with the right-click menu.
+  - **Borderless Fullscreen (`Shift+F11` / `-borderless-fullscreen`)**: non-topmost full-monitor `WS_POPUP` mode that allows `Alt+Tab` and layering other windows while keeping Independent Flip / VRR when focused and auto-hiding the cursor after 2 s.
+  - **Fullscreen (`F11` / `F` / `Alt+Enter` / `-fullscreen`)**: preserves the existing topmost fullscreen behavior and remembers whether the previous windowed mode was normal or borderless.
+  - Persists `window_mode` in `%APPDATA%\capview\config.json` with backward compatibility for legacy `"fullscreen"` configs, and exposes mutually exclusive Window Mode entries in the native right-click menu.
+
 ## [0.2.0] - 2026-11-27
 
 ### Added
@@ -56,7 +65,8 @@ All notable changes to `capview` are documented in this file.
 - Native Win32 right-click menu for live device, resolution/FPS, audio, fullscreen, and VSync switching, plus persistent config in `%APPDATA%\capview\config.json`.
 - GitHub Actions CI and automated `windows/amd64` + `windows/arm64` releases with `SHA256SUMS.txt`.
 
-[Unreleased]: https://github.com/virgil724/capview/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/virgil724/capview/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/virgil724/capview/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/virgil724/capview/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/virgil724/capview/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/virgil724/capview/releases/tag/v0.1.0

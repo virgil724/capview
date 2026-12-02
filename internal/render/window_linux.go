@@ -29,7 +29,7 @@ func newViewerWindow(cfg Config, title string) (viewerWindow, error) {
 	if strings.EqualFold(display, "primary") || strings.EqualFold(display, "auto") {
 		display = ""
 	}
-	w, err := wl.Open(title, "capview", cfg.Fullscreen, display)
+	w, err := wl.Open(title, "capview", cfg.initialWindowMode().IsFullscreen(), display)
 	if err != nil {
 		return nil, fmt.Errorf("wayland: %w", err)
 	}
@@ -108,8 +108,13 @@ func (w *waylandWindow) ClientSize() (int, int) {
 	return width, height
 }
 
-func (w *waylandWindow) Fullscreen() bool      { return w.w.Fullscreen() }
-func (w *waylandWindow) SetFullscreen(on bool) { w.w.SetFullscreen(on) }
+func (w *waylandWindow) WindowMode() WindowMode {
+	if w.w.Fullscreen() {
+		return WindowModeFullscreen
+	}
+	return WindowModeWindowed
+}
+func (w *waylandWindow) SetWindowMode(mode WindowMode) { w.w.SetFullscreen(mode.IsFullscreen()) }
 func (w *waylandWindow) SetTitle(title string) { w.w.SetTitle(title) }
 
 // SetCursorVisible hides the pointer (fullscreen idle) when the compositor

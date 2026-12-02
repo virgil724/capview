@@ -358,13 +358,16 @@ func runVulkan(cfg Config, mailbox *capture.Mailbox) (FinalState, error) {
 	defer vw.Close()
 
 	var (
-		quit          bool
-		needResize    bool
-		toggleFS      bool
-		toggleVSync   bool
-		openMenu      bool
-		useVSync      = cfg.VSync
-		lastMouseMove = time.Now()
+		quit               bool
+		needResize         bool
+		toggleFS           bool
+		toggleBorderlessFS bool
+		toggleBorderless   bool
+		toggleVSync        bool
+		openMenu           bool
+		modeState          = newWindowModeState(vw.WindowMode())
+		useVSync           = cfg.VSync
+		lastMouseMove      = time.Now()
 	)
 	handleActions := func(acts []winAction) {
 		for _, act := range acts {
@@ -382,6 +385,10 @@ func runVulkan(cfg Config, mailbox *capture.Mailbox) (FinalState, error) {
 				openMenu = true
 			case actToggleFS:
 				toggleFS = true
+			case actToggleBorderlessFS:
+				toggleBorderlessFS = true
+			case actToggleBorderless:
+				toggleBorderless = true
 			case actToggleVSync:
 				toggleVSync = true
 			case actMute:
@@ -860,16 +867,22 @@ func runVulkan(cfg Config, mailbox *capture.Mailbox) (FinalState, error) {
 		if openMenu {
 			openMenu = false
 			if cfg.Host != nil {
-				items := cfg.Host.BuildMenu(vw.Fullscreen(), useVSync)
+				items := cfg.Host.BuildMenu(modeState.Mode(), useVSync)
 				if id := vw.ShowMenu(items); id != 0 {
-					tFS, tVS, q := cfg.Host.HandleMenu(id)
-					if tFS {
+					act := cfg.Host.HandleMenu(id)
+					if act.ToggleFullscreen {
 						toggleFS = true
 					}
-					if tVS {
+					if act.ToggleBorderlessFullscreen {
+						toggleBorderlessFS = true
+					}
+					if act.ToggleBorderlessWindow {
+						toggleBorderless = true
+					}
+					if act.ToggleVSync {
 						toggleVSync = true
 					}
-					if q {
+					if act.Quit {
 						quit = true
 						break
 					}
@@ -879,7 +892,29 @@ func runVulkan(cfg Config, mailbox *capture.Mailbox) (FinalState, error) {
 		}
 		if toggleFS {
 			toggleFS = false
-			vw.SetFullscreen(!vw.Fullscreen())
+			next := modeState.ToggleFullscreen()
+			vw.SetWindowMode(next)
+			if !next.IsFullscreen() {
+				vw.SetCursorVisible(true)
+			}
+			needResize = true
+		}
+		if toggleBorderlessFS {
+			toggleBorderlessFS = false
+			next := modeState.ToggleBorderlessFullscreen()
+			vw.SetWindowMode(next)
+			if !next.IsFullscreen() {
+				vw.SetCursorVisible(true)
+			}
+			needResize = true
+		}
+		if toggleBorderless {
+			toggleBorderless = false
+			next := modeState.ToggleBorderlessWindow()
+			vw.SetWindowMode(next)
+			if !next.IsFullscreen() {
+				vw.SetCursorVisible(true)
+			}
 			needResize = true
 		}
 		if toggleVSync {
@@ -906,9 +941,9 @@ func runVulkan(cfg Config, mailbox *capture.Mailbox) (FinalState, error) {
 			quit = true
 
 		case <-statsTicker.C:
-			if vw.Fullscreen() && time.Since(lastMouseMove) > 2*time.Second {
+			if modeState.IsFullscreen() && time.Since(lastMouseMove) > 2*time.Second {
 				vw.SetCursorVisible(false)
-			} else if !vw.Fullscreen() {
+			} else if !modeState.IsFullscreen() {
 				vw.SetCursorVisible(true)
 			}
 			syncLabel := vk.PresentModeName(scBundle.presentMode)
@@ -1148,8 +1183,10 @@ func runVulkan(cfg Config, mailbox *capture.Mailbox) (FinalState, error) {
 		}
 	}
 
+	finalMode := modeState.Mode()
 	return FinalState{
-		Fullscreen: vw.Fullscreen(),
+		WindowMode: finalMode,
+		Fullscreen: finalMode == WindowModeFullscreen,
 		VSync:      useVSync,
 		WindowRect: vw.WindowRect(),
 	}, nil

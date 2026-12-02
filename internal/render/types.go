@@ -25,17 +25,37 @@ type AudioControl interface {
 	Volume() float32
 }
 
+// WindowMode selects the presentation style of the viewer window.
+type WindowMode int
+
+const (
+	WindowModeWindowed WindowMode = iota
+	WindowModeBorderless
+	WindowModeBorderlessFullscreen
+	WindowModeFullscreen
+)
+
+// MenuAction describes an action returned by Host.HandleMenu.
+type MenuAction struct {
+	ToggleFullscreen           bool
+	ToggleBorderlessFullscreen bool
+	ToggleBorderlessWindow     bool
+	ToggleVSync                bool
+	Quit                       bool
+}
+
 // Host bridges the renderer with dynamic device/mode switching and the native
 // right-click context menu.
 type Host interface {
 	ModeLabel() string
 	Audio() AudioControl
-	BuildMenu(fullscreen, vsync bool) []MenuItem
-	HandleMenu(id uint32) (toggleFS, toggleVSync, quit bool)
+	BuildMenu(mode WindowMode, vsync bool) []MenuItem
+	HandleMenu(id uint32) MenuAction
 }
 
 // FinalState records the window state at exit so it can be persisted.
 type FinalState struct {
+	WindowMode WindowMode
 	Fullscreen bool
 	VSync      bool
 	WindowRect Rect
@@ -45,7 +65,8 @@ type FinalState struct {
 type Config struct {
 	Renderer   string        // "d3d11" (default) or "vulkan"
 	Display    string        // "\\.\DISPLAY1" or "primary" (default)
-	Fullscreen bool          // start in borderless fullscreen
+	WindowMode WindowMode    // initial window mode (overrides Fullscreen when non-zero)
+	Fullscreen bool          // legacy initial fullscreen flag (mapped to WindowModeFullscreen when WindowMode == WindowModeWindowed)
 	VSync      bool          // true: Present(1,0); false: Present(0, ALLOW_TEARING) for VRR/lowest latency
 	SavedRect  *Rect         // optional saved windowed position/size
 	PrintStats bool          // print 1-second latency stats to stdout

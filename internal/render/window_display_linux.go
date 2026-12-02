@@ -253,8 +253,8 @@ func (w *displayWindow) Pump() []winAction {
 }
 
 func (w *displayWindow) ClientSize() (int, int)     { return w.width, w.height }
-func (w *displayWindow) Fullscreen() bool           { return true }
-func (w *displayWindow) SetFullscreen(bool)         {}
+func (w *displayWindow) WindowMode() WindowMode         { return WindowModeFullscreen }
+func (w *displayWindow) SetWindowMode(WindowMode)       {}
 func (w *displayWindow) SetTitle(string)            {}
 func (w *displayWindow) SetCursorVisible(bool)      {}
 func (w *displayWindow) ShowMenu([]MenuItem) uint32 { return 0 }
